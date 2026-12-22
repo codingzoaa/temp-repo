@@ -1,0 +1,21 @@
+name: Ledger Pages
+on:
+  push:
+    branches: [main]
+    paths: [index.html, .github/workflows/ledger-pages.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: github-pages
+    steps:
+      - uses: actions/checkout@v4
+      - run: mkdir -p _ledger && cp index.html _ledger/
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _ledger
+      - uses: actions/deploy-pages@v4
