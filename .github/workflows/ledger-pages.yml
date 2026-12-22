@@ -14,7 +14,16 @@ jobs:
     environment: github-pages
     steps:
       - uses: actions/checkout@v4
-      - run: mkdir -p _ledger && cp index.html _ledger/
+      - name: Publish dashboard and standalone extension
+        run: |
+          mkdir -p _ledger
+          cp index.html _ledger/
+          python - <<'PY'
+          import re, base64, pathlib
+          match = re.search('data:application/zip;base64,([^"]+)', pathlib.Path('index.html').read_text())
+          if match:
+              pathlib.Path('_ledger/BitgetLedger.zip').write_bytes(base64.b64decode(match[1]))
+          PY
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _ledger
