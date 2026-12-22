@@ -1,93 +1,93 @@
-<!doctype html>
-<html lang="ko">
-<head>
-  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Market Brief — 투자 데일리 브리핑</title>
-  <link rel="stylesheet" href="style.css?v=brief-bottom-1">
-</head>
-<body>
-  <aside class="sidebar">
-    <a class="brand" href="#"><span class="brand-icon">M</span>Market Brief<span class="brand-dot">.</span></a>
-    <div class="side-label">WORKSPACE</div>
-    <nav aria-label="대시보드 구역">
-      <a class="active" href="#today-group">◈ <span>TODAY<small>데일리 브리핑 · 심리</small></span></a>
-      <a href="#market-group">▦ <span>MARKET<small>지수 · 섹터 · 시장 폭</small></span></a>
-      <a href="#macro-group">⌁ <span>MACRO<small>금리 · 주요 자산</small></span></a>
-      <a href="#stocks-group">↗ <span>STOCKS<small>거래대금 · 주도주 · 신고가</small></span></a>
-    </nav>
-    <div class="sidebar-bottom"><span class="status-dot"></span> 무료 데이터 연결 대기<p>미국 시장 · USD 기준</p></div>
-  </aside>
+<!doctype html><html lang=ko><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Ledger · 코인 매매 분석</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b1018;color:#eef3fc;font:15px/1.55 system-ui,sans-serif;font-variant-numeric:tabular-nums}main{max-width:1110px;margin:auto;padding:24px 5% 60px}header,.row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}header{border-bottom:1px solid #243041;padding-bottom:20px;font-size:20px}i{display:inline-block;background:#68ebca;color:#102322;border-radius:9px;padding:0 8px;margin-right:8px}h1{margin:32px 0 4px;letter-spacing:-1.4px}p,small,label,th{color:#9fadc2;font-size:13px}p{margin:4px 0 16px}section,article{background:#121b28;border:1px solid #253143;border-radius:16px;padding:20px;margin:14px 0}button,input,select,textarea{background:#1b293a;color:inherit;font:inherit;border:1px solid #324057;padding:10px 14px;border-radius:10px;max-width:100%}button,select{cursor:pointer}button:hover{border-color:#68ebca}.go{background:#68ebca;color:#062821;font-weight:750}textarea{width:100%;margin:10px 0;font-size:13px}summary{cursor:pointer;margin-top:12px;font-size:14px}.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}article{margin:0;min-width:0}strong{display:block;font-size:clamp(17px,2vw,25px);overflow-wrap:anywhere;margin-top:6px}.up,#tag{color:#68ebca}.down,#error{color:#ff8997}canvas{width:100%;height:195px;display:block}table{border-collapse:collapse;width:100%;white-space:nowrap;font-size:14px}td,th{padding:12px 9px;text-align:right;border-bottom:1px solid #253143}td:first-child,th:first-child{text-align:left}#error{white-space:pre-wrap}#tag{font-size:13px}h3{margin:0} @media(max-width:720px){.grid{grid-template-columns:1fr 1fr;gap:8px}article,section{padding:14px}button,input,select{font-size:14px;padding:10px}h1{font-size:26px}}
+</style><main><header><b><i>↗</i>Ledger</b><small>CRYPTO  /  매매 분석</small></header><h1>매매 성과</h1>
+<p>체결내역은 브라우저에서만 처리하며 새로고침하면 삭제됩니다.</p>
+<section><div class=row><select id=mode><option value=spot>현물 · 스왑</option><option value=fut>선물 · 실현손익</option></select><select id=unit><option>USDT</option><option>USDC</option><option>USD</option><option>KRW</option><option>ETH</option></select><button onclick="sample()">예시 보기</button><button class=go onclick="$('file').click()">↑ CSV 불러오기</button><input hidden type=file id=file accept=".csv,.tsv,.txt"></div>
+<details id=detail><summary>표 붙여넣기 · CSV 양식</summary><p id=guide></p><textarea id=raw rows=6 placeholder="열 제목을 포함해 붙여넣으세요"></textarea><div class=row><button onclick="download()">양식 다운로드</button><button class=go onclick="run($('raw').value,'붙여넣기')">계산하기</button></div></details><div role=alert id=error></div></section>
+<div class=row><span id=tag></span><button onclick="setup()">초기화</button></div>
+<div id=output hidden><br><div class=grid id=stats></div><section><div class=row><h3>누적 순손익</h3><small id=range></small></div><canvas id=chart></canvas><small id=note></small></section>
+<section><div class=row><h3>거래 상세</h3><select id=filter></select></div><div style="overflow:auto;max-height:420px"><table><thead id=head></thead><tbody id=rows></tbody></table></div></section></div>
+<p id=info></p></main><script>
+function parse(s){
+s=s.trim().replace(/\r/g,'');let sep=s.split('\n')[0].includes('\t')?'\t':',',a=[],row=[],q=false,v=''
+for(let i=0;i<=s.length;i++){let c=s[i]??'\n';if(c=='"'){if(q&&s[i+1]=='"'){v+='"';i++}else q=!q}
+else if(!q&&(c==sep||c=='\n')){row.push(v.trim());v='';if(c=='\n'){if(row.some(Boolean))a.push(row);row=[]}}else v+=c}
+if(q||a.length<2)throw Error('열 제목과 거래 행을 함께 입력하세요.')
+let keys=a.shift().map(k=>k.toLowerCase().replace(/[\s_()/-]/g,''))
+return a.map((r,i)=>{if(r.length!=keys.length)throw Error((i+2)+'행의 열 개수를 확인하세요.');return (...names)=>r[keys.findIndex(k=>names.includes(k))]??''})
+}
+const $=id=>document.getElementById(id),fmt=n=>n.toLocaleString('en-US',{maximumFractionDigits:8}),esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+function number(s){return s?Number(s.replaceAll(',','')):NaN}
 
-  <main>
-    <header><div class="breadcrumb">WORKSPACE <span>/</span> 데일리 브리핑</div><span class="mode">NO DATA</span></header>
-
-    <section id="overview" class="intro">
-      <div><div class="eyebrow">DAILY INVESTMENT DASHBOARD</div><h1>Market Brief</h1><p>미국 장 마감 후 업데이트되는 카드뉴스 브리핑</p></div>
-      <div class="date"><span>최근 수집</span><strong>연결 대기</strong><span>일별 데이터 · 실시간 아님</span></div>
-    </section>
-
-    <section id="today-group" class="closing-layout">
-      <div class="closing-first"><article id="market-summary" class="panel"></article></div>
-      <section id="closing-indicators" class="closing-indicators" aria-label="주요 지표"></section>
-    </section>
-      <div class="closing-sentiment"><div class="sentiment-stack"><article id="fear-greed" class="panel" role="button" tabindex="0" data-sentiment-chart="fear" aria-label="Fear & Greed Index 1년 추이 보기" aria-haspopup="dialog"></article><article id="put-call" class="panel" role="button" tabindex="0" data-sentiment-chart="put-call" aria-label="풋 콜 비율 1년 추이 보기" aria-haspopup="dialog"></article></div></div>
-    <details class="data-context"><summary>데이터 기준 · 수집 상태</summary><div class="notice">마감 데이터 연결 대기</div></details>
-
-    <div id="market-group" class="group-divider"><span>02 / MARKET</span><h2>시장 흐름 & 내부 체력</h2></div>
-    <section id="market-indices">
-      <div class="section-heading"><h2>미국 주요 지수 <span>MARKET OVERVIEW</span></h2><div class="periods" aria-label="차트 기간"><button data-period="1W">1주</button><button class="selected" data-period="1M">1개월</button><button data-period="3M">3개월</button></div></div>
-      <div id="indices" class="index-grid"></div>
-    </section>
+function plot(v){
+let c=$('chart'),w=c.clientWidth,h=195;c.width=w*2;c.height=h*2;let g=c.getContext('2d');g.scale(2,2)
+let lo=0,hi=0;for(let n of v){lo=Math.min(lo,n);hi=Math.max(hi,n)}
+let y=n=>165-140*(n-lo)/(hi-lo||1),x=i=>8+(w-16)*i/(v.length-1)
+g.strokeStyle='#304054';g.fillStyle='#9fadc2';g.font='12px system-ui'
+for(let n of new Set([lo,hi,0])){g.fillRect(0,y(n),w,.4);g.fillText(fmt(n),2,y(n)-6)}
+g.beginPath();v.forEach((n,i)=>g.lineTo(x(i),y(n)));g.lineWidth=2.5;g.strokeStyle=v.at(-1)>=0?'#68ebca':'#ff8997';g.stroke()
+let grad=g.createLinearGradient(0,0,0,h);grad.addColorStop(0,g.strokeStyle+'44');grad.addColorStop(1,g.strokeStyle+'00');g.lineTo(w-8,185);g.lineTo(8,185);g.fillStyle=grad;g.fill()
+}
 
 
+let trades=[],curve=[],fut=()=>$('mode').value=='fut',unit=()=>$('unit').value
+function setup(){
+$('output').hidden=true;$('tag').textContent='거래내역을 불러오세요';$('error').textContent='';$('raw').value=''
+$('guide').textContent='필수 열 순서 예시 · '+example().split('\n')[0]+' / 날짜는 YYYY-MM-DD HH:mm:ss 형식, 같은 시각은 체결 순서로 입력하세요. 한 계좌와 한 결제 통화만 사용하세요.'
+$('info').textContent=(fut()?'거래소 실현손익은 수수료 차감 전 기준입니다. 펀딩비는 수취 시 양수, 지급 시 음수입니다.':'현물은 이동평균 원가에 매수 수수료를 포함합니다. 보유분 평가손익은 제외합니다. 스왑은 기준 통화로 환산한 매수·매도 행으로 입력하세요.')+' 수수료는 양수로 입력하며 생략한 비용은 0입니다. 승률은 손익이 0이 아닌 청산 체결 기준입니다.'
+}
+function example(){return fut()?'Date,Symbol,Realized PNL,Fee,Funding\n2026-01-01,BTC,310,4,0\n2026-01-02,ETH,-135,3,-1\n2026-01-03,BTC,236,5,0':'Date,Symbol,Side,Quantity,Price,Fee\n2026-01-01,BTC,BUY,0.2,90000,9\n2026-01-02,BTC,SELL,0.05,94000,2\n2026-01-03,BTC,SELL,0.03,88000,1\n2026-01-04,BTC,SELL,0.04,96000,2\n2026-01-05,BTC,SELL,0.03,93000,1\n2026-01-06,BTC,SELL,0.05,98000,2'}
+function sample(){run(example(),'예시 데이터')}
+function download(){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+example()]));a.download='ledger-example.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
+function calculate(data){
+let book=new Map(),total=0,fees=0,peak=0,dd=0,w=0,l=0,points=[0],u=unit()
+let list=parse(data).map((get,i)=>{
+let d=get('date','dateutc','time','timeutc','datetime','일시','거래일시','체결시간','날짜','timestamp'),t=Date.parse(d.replace(' ','T')),s=get('symbol','pair','asset','종목','코인','market','마켓').toUpperCase(),bad=msg=>{throw Error((i+2)+'행 · '+msg)}
+if(!Number.isFinite(t)||!s)bad('날짜 또는 종목을 확인하세요.')
+let currency=get('currency','quote','통화').toUpperCase(),quote=s.match(/(?:USDT|USDC|USD|KRW)$/)?.[0]||s.match(/^(KRW|USDT)-/)?.[1]
+if((currency&&currency!=u)||(quote&&quote!=u&&s!=quote))bad('기준 통화를 확인하세요.')
+let base=s.replace(/^(KRW|USDT)-/,'').replace(new RegExp('[/_-]?'+u+'$'),'')||s
+function amount(raw,token){let a=raw.toUpperCase().trim();if(a.endsWith(token))a=a.slice(0,-token.length).trim();return number(a)}
+let fee=amount(get('fee','commission','수수료')||'0',u),fc=get('feeasset','feecoin','commissionasset','수수료통화').toUpperCase()
+if(!Number.isFinite(fee)||fee<0||(fee&&fc&&fc!=u))bad('수수료를 '+u+'로 환산해 입력하세요.')
+let side=get('side','type','구분','거래구분','매매구분').toUpperCase(),q=amount(get('qty','quantity','executed','amount','수량','체결수량'),base),price=amount(get('price','가격','단가','체결가격','체결단가'),u)
+let gross=amount(get('realizedpnl','realizedprofit','실현손익','pnl'),u),fund=amount(get('funding','fundingfee','펀딩비')||'0',u)
+if(fut()){if(!Number.isFinite(gross+fund))bad('실현손익과 펀딩비를 확인하세요.')}
+else if(!(q>0&&price>0&&Number.isFinite(q*price))||!['BUY','SELL','매수','매도'].includes(side))bad('매수·매도, 수량, 가격을 확인하세요.')
+return {d,t,s,fee,q,price,side,gross,fund,bad}
+}).sort((a,b)=>a.t-b.t)
+for(let r of list){
+let {s,q,price,fee,side,gross,fund}=r,b=book.get(s)||{qty:0,cost:0},p=null,close=false
+fees+=fee
+if(fut()){p=gross-fee+fund;close=gross!=0}
+else if(['BUY','매수'].includes(side)){b.qty+=q;b.cost+=q*price+fee;book.set(s,b)}
+else{
+if(!b.qty||q>b.qty*(1+1e-12))r.bad(s+' 매수 내역이 부족합니다. 이전 매수부터 포함하세요.')
+let cost=b.cost*(q/b.qty);p=q*price-fee-cost;close=true;b.cost-=cost;b.qty-=q;if(b.qty<q*1e-12)book.delete(s)
+}
+if(close){if(p>0)w++;if(p<0)l++}
+total+=p||0;peak=Math.max(peak,total);dd=Math.max(dd,peak-total);points.push(total);r.net=p;r.total=total
+}
+return {list,total,fees,dd,w,l,points,book}
+}
 
-    <section id="rotation" class="panel"><div class="panel-heading"><div><h2>Sector Rotation</h2><p>미국 대표 섹터 ETF · SPY 대비 상대 흐름</p></div><div class="sector-sort" aria-label="섹터 정렬 기간"><button class="selected" data-sector-period="1D">1D</button><button data-sector-period="1W">1W</button><button data-sector-period="1M">1M</button></div></div><div id="sector-table"></div><details class="method"><summary>상태값과 상대 흐름을 읽는 법</summary><p>표는 ETF 수익률을 표시하며 SPY 대비 초과 수익률(%p)은 상태를 누르거나 수익률에 마우스를 올려 확인합니다. 기간은 1 / 5 / 21거래일입니다. 🔥 신규 강세: 당일 상대 수익률이 양수이고 전일 음수·보합에서 전환하거나 최근 3일 평균이 직전 3일보다 0.25%p 이상 가속. ↑ 강세 지속: 2거래일 이상 연속 SPY 상회. ↓ 약화: 당일 SPY를 하회하고 전일 대비 상대 수익률 하락. → 유지: 그 외. 상태는 선택한 정렬 기간과 무관하게 최신 일별 흐름으로 판정합니다. SOXX는 XLK와 일부 종목이 겹치는 반도체 테마입니다.</p></details></section>
-
-    <section id="heatmap-panel" class="panel"><div class="panel-heading"><div><h2>섹터별 히트맵 <span class="subtle">MARKET MAP</span></h2><p>S&P 500 구성 종목 · 면적: 시총 · 초록: 상승 / 빨강: 하락</p></div><div class="heatmap-toolbar"><button type="button" id="heatmap-expand" aria-expanded="false">전체 히트맵 보기</button><div class="heatmap-periods" aria-label="히트맵 수익률 기간"><button type="button" class="selected" data-heatmap-period="1D">1D</button><button type="button" data-heatmap-period="1W">1W</button><button type="button" data-heatmap-period="1M">1M</button></div></div></div><div id="heatmap-meta" class="panel-note"></div><div id="heatmap-map"></div><div id="heatmap-detail" class="heatmap-detail" aria-live="polite">종목을 선택하면 가격·시가총액·관측일을 확인할 수 있습니다.</div><div class="heatmap-legend"><span style="background:#a32c41">−3% 이하</span><span style="background:#71303e">−1%</span><span style="background:#363e4a">0%</span><span style="background:#28614c">+1%</span><span style="background:#168653">+3% 이상</span></div></section>
-
-    <section id="breadth" class="panel">
-      <div class="panel-heading"><div><h2>Market Breadth</h2><p>시총 $10B 이상 수집 종목 기준 · 시장 내부 체력</p></div><div class="breadth-periods" aria-label="시장 폭 추이 기간"><button type="button" data-breadth-period="1M">1개월</button><button type="button" class="selected" data-breadth-period="3M">3개월</button></div></div>
-      <div id="breadth-period-status" class="breadth-period-status" aria-live="polite"></div>
-      <div id="breadth-grid" class="breadth-grid"></div>
-      <div class="breadth-chart-toolbar"><h3>시장 폭 추이</h3><label>지표 <select id="breadth-metric-select" aria-label="시장 폭 차트 지표"><option value="advanceRatio">상승 종목 비율</option><option value="above20">20DMA 상회</option><option value="above50">50DMA 상회</option><option value="above200">200DMA 상회</option><option value="newHighs">52주 신고가</option><option value="newLows">52주 신저가</option></select></label></div>
-      <div id="breadth-chart"></div>
-      <div id="breadth-note" class="panel-note">Breadth 데이터 미수집</div>
-    </section>
-
-    <div id="macro-group" class="group-divider"><span>03 / MACRO</span><h2>금리 & 주요 자산</h2></div>
-    <section id="rates">
-      <div class="section-heading"><h2>금리 & 주요 자산 <span>RATES & MACRO</span></h2><span class="subtle">미 재무부 금리 + Yahoo Finance 일별 종가</span></div>
-      <div id="rates-grid" class="rate-grid"></div>
-      <div id="assets" class="asset-grid"></div>
-    </section>
-
-    <div id="stocks-group" class="group-divider"><span>04 / STOCKS</span><h2>종목 흐름 & 기회 탐색</h2></div>
-    <section id="volume" class="panel">
-      <div class="panel-heading">
-        <div><h2>미국 추정 거래대금 TOP 10</h2><p>나스닥 스크리너 가격 × 거래량 · 수집 시점 추정 순위</p></div>
-        <label class="search"><span>⌕</span><input id="search" type="search" placeholder="종목명 또는 티커 검색" aria-label="거래대금 종목 검색"></label>
-      </div>
-      <div class="table-scroll"><table><thead><tr><th>순위</th><th>종목</th><th>종가</th><th>일간 등락</th><th>추정 거래대금</th><th>선택 기간 추이</th></tr></thead><tbody id="volume-body"></tbody></table></div>
-      <div id="empty" hidden>검색 결과가 없습니다.</div>
-    </section>
-
-    <div class="bottom-grid">
-      <section id="leaders" class="panel">
-        <div class="panel-heading"><div><h2>미국 시장 주도주</h2><p>시총 $10B 이상 · 21거래일 수정 종가 수익률</p></div><span class="tag">MOMENTUM</span></div>
-        <div id="leader-list"></div>
-        <div class="panel-note">주도주 기준: 시총 $10B 이상 종목 중 21거래일 수정 종가 수익률 내림차순.</div>
-      </section>
-      <section id="highs" class="panel">
-        <div class="panel-heading"><div><h2>52주 신고가 <small class="subtle">종가 기준</small></h2><p>시가총액 $10B 이상 · 시총 내림차순</p></div><span class="tag green">NEW HIGH</span></div>
-        <div class="table-scroll"><table><thead><tr><th>종목</th><th>종가</th><th>시가총액</th><th>등락</th></tr></thead><tbody id="high-body"></tbody></table></div>
-        <div class="panel-note">수정 종가 ≥ 이전 252거래일 최고 수정 종가. 각 종목 최신 완료 일봉 기준.</div>
-      </section>
-    </div>
-
-    <p id="data-status" class="panel-note" role="status">시세 파일 확인 중…</p>
-    <footer><span><b>Market Brief.</b> 매일의 시장을 읽는 습관</span><span>U.S. Treasury / Yahoo Finance / Nasdaq · 일별 지연 데이터</span></footer>
-  </main>
-  <dialog id="quote-chart-dialog" aria-labelledby="quote-chart-title"><div class="quote-chart-heading"><div><h2 id="quote-chart-title"></h2><p id="quote-chart-source"></p></div><button type="button" id="close-quote-chart" aria-label="차트 닫기">×</button></div><div class="quote-chart-periods" aria-label="상세 차트 기간"><button type="button" data-chart-period="1M">1개월</button><button type="button" class="selected" data-chart-period="3M">3개월</button><button type="button" data-chart-period="1Y">1년</button></div><div id="quote-chart-content"></div><p class="chart-footnote">일별 관측 데이터 · 선택 기간보다 이력이 짧으면 실제 보유 구간만 표시합니다.</p></dialog>
-  <script src="app.js?v=brief-bottom-1"></script><script src="charts.js?v=brief-bottom-1"></script><script src="dashboard.js?v=brief-bottom-1"></script><script src="heatmap.js?v=brief-bottom-1"></script>
-</body>
-</html>
+function run(data,name){
+$('error').textContent='';$('output').hidden=true;$('tag').textContent='계산 대기'
+try{
+let {list,total,fees,dd,w,l,points,book}=calculate(data);trades=list;curve=points
+$('output').hidden=false;$('tag').textContent=name+' · '+list.length+'건 · '+unit()
+$('stats').innerHTML=[['실현 순손익',fmt(total)],['승률',w+l?(100*w/(w+l)).toFixed(1)+'%':'—'],['최대 낙폭 (금액)',fmt(dd)],['전체 수수료',fmt(fees)]].map(([k,v],i)=>'<article><small>'+k+'</small><strong class="'+(i?'':total<0?'down':'up')+'">'+v+'</strong></article>').join('')
+$('range').textContent=list[0].d+' ~ '+list.at(-1).d
+$('note').textContent=w+'승 '+l+'패 · 체결 순서 기준'+(book.size?' · 보유 '+[...book].map(([s,b])=>s+' '+fmt(b.qty)+' (평단 '+fmt(b.cost/b.qty)+')').join(' / '):'')
+$('filter').innerHTML='<option value="">전체 종목</option>'+[...new Set(list.map(x=>x.s))].map(s=>'<option>'+esc(s)+'</option>').join('')
+plot(points);table()
+}catch(e){$('error').textContent=e.message}}
+function table(){
+$('head').innerHTML='<tr>'+['일시','종목',...fut()?['실현손익','펀딩비']:['구분','수량','가격'],'수수료','순손익','전체 누적'].map(x=>'<th>'+x+'</th>').join('')+'</tr>'
+$('rows').innerHTML=trades.filter(r=>!$('filter').value||r.s==$('filter').value).reverse().map(r=>'<tr>'+[r.d,r.s,...fut()?[r.gross,r.fund]:[r.side,r.q,r.price],r.fee,r.net,r.total].map((v,i,a)=>'<td class="'+(i<a.length-2||!v?'':v>0?'up':'down')+'">'+(v===null?'—':typeof v=='number'?fmt(v):esc(v))+'</td>').join('')+'</tr>').join('')
+}
+$('filter').onchange=table;$('unit').onchange=$('mode').onchange=setup
+$('file').onchange=async e=>{let f=e.target.files[0];if(!f)return;e.target.value='';let bytes=await f.arrayBuffer(),s=new TextDecoder().decode(bytes);if(s.includes('�'))s=new TextDecoder('euc-kr').decode(bytes);run(s,f.name)}
+window.onresize=()=>{if(!$('output').hidden)plot(curve)}
+setup();sample()</script></html>
