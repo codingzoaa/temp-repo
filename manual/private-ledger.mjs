@@ -60,9 +60,22 @@ async function query(path,p,e){
  const key=await crypto.subtle.importKey('raw',enc.encode(e.BITGET_SECRET_KEY),{name:'HMAC',hash:'SHA-256'},false,['sign'])
  const stamp=String(Date.now())
  const sig=await crypto.subtle.sign('HMAC',key,enc.encode(stamp+'GET'+target))
- const r=await fetch('https://api.bitget.com'+target,{headers:{'ACCESS-KEY':e.BITGET_API_KEY,'ACCESS-PASSPHRASE':e.BITGET_PASSPHRASE,'ACCESS-SIGN':btoa(String.fromCharCode(...new Uint8Array(sig))),'ACCESS-TIMESTAMP':stamp},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(12000)})
+ const r=await fetch('https://api.bitget.com'+target,{headers:{'Content-Type':'application/json','Accept':'application/json','locale':'en-US','ACCESS-KEY':e.BITGET_API_KEY,'ACCESS-PASSPHRASE':e.BITGET_PASSPHRASE,'ACCESS-SIGN':btoa(String.fromCharCode(...new Uint8Array(sig))),'ACCESS-TIMESTAMP':stamp},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(12000)})
  const o=await r.json().catch(()=>null)
- if(!r.ok||o?.code!=='00000')throw new Safe('Bitget 오류 '+(/^\d{5}$/.test(o?.code)?o.code:r.status)+' · 계정 유형, 조회 권한 및 IP 제한을 확인하세요.')
+ if(!r.ok||o?.code!=='00000'){
+ const code=/^\d{5,6}$/.test(String(o?.code))?String(o.code):''
+ const type=o?'JSON':(r.headers.get('content-type')||'').includes('text/html')?'HTML':'기타'
+ let msg='체결 조회 HTTP '+r.status+' ('+type+')'
+ if(code)msg+=' · Bitget '+code+(code==='40038'?' · API 키의 IP 허용 목록 확인':'')
+ if(!code&&r.status===403){
+ try{
+ const check=await fetch('https://api.bitget.com/api/v2/public/time',{redirect:'error',cache:'no-store',signal:AbortSignal.timeout(6000)})
+ const ok=check.ok&&(await check.json().catch(()=>null))?.code==='00000'
+ msg+=' · 공개 시각 '+(ok?'정상':'HTTP '+check.status)+(ok?' · 체결 요청만 거부됨':check.status===403?' · 공개 요청도 거부됨':'')
+ }catch{msg+=' · 공개 시각 조회 실패'}
+ }
+ throw new Safe(msg)
+ }
  return o.data
 }
 async function init(db){
