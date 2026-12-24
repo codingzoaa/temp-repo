@@ -2,7 +2,11 @@ const enc=new TextEncoder()
 class Safe extends Error{}
 async function init(db){
  await db.prepare('CREATE TABLE IF NOT EXISTS ledger_fills (scope TEXT,uid TEXT,ts INTEGER,line TEXT,PRIMARY KEY(scope,uid))').run()
+
+ await db.prepare('CREATE TABLE IF NOT EXISTS ledger_funding(scope TEXT,id TEXT,ts INTEGER,symbol TEXT,kind TEXT,amount TEXT,PRIMARY KEY(scope,id))').run()
  await db.batch([
+ db.prepare('CREATE INDEX IF NOT EXISTS funding_time ON ledger_funding(scope,ts)'),
+ db.prepare("CREATE TABLE IF NOT EXISTS funding_sync(scope TEXT PRIMARY KEY,first INTEGER,last INTEGER,warning TEXT DEFAULT '')"),
  db.prepare('CREATE TABLE IF NOT EXISTS ledger_retry(scope TEXT PRIMARY KEY,failures INTEGER,due INTEGER)'),
  db.prepare('CREATE TABLE IF NOT EXISTS ledger_events(scope TEXT,ts INTEGER,msg TEXT)'),
  db.prepare('CREATE INDEX IF NOT EXISTS ledger_time ON ledger_fills(scope,ts)'),
@@ -30,7 +34,37 @@ export default {async fetch(req,e){
  const body=await req.json(),db=e.DB,scope=await scopeOf(e),now=Date.now()
  if(body.scope!==scope)return json({},409)
  await init(db)
+
+ async function windowFor(until){
+ const prev=await db.prepare('SELECT first,last FROM funding_sync WHERE scope=?').bind(scope).first()
+ const earliest=(await db.prepare('SELECT MIN(ts) AS t FROM ledger_fills WHERE scope=?').bind(scope).first()).t
+ const floor=until-89*86400000
+ const first=Math.max(floor,earliest??(until-604799000))
+ const from=Math.max(first,(prev?.last||first)-3600000)
+ return {first:prev?.last>=floor?prev.first:first,from,to:Math.min(until,from+7*86400000-1),until}
+ }
+ if(body.op==='funding'){
+ const last=(await db.prepare('SELECT last FROM ledger_state WHERE scope=?').bind(scope).first())?.last
+ if(!last||last!==body.until)return json({},409)
+ const w=await windowFor(last)
+ if(body.from!==w.from||body.to!==w.to)return json({},409)
+ const warn=body.warning||''
+ if(warn&&!/^(HTTP \d{3}|BITGET \d{5,6}|FORMAT|NETWORK|LIMIT)$/.test(warn))return json({},400)
+ const batch=[]
+ if(!warn){
+ if(!Array.isArray(body.items)||body.items.length>3600)return json({},400)
+ for(const {id,ts,symbol,kind,amount} of body.items){
+ if(typeof id!=='string'||!/^[\w-]{1,100}$/.test(id)||!Number.isSafeInteger(ts)||ts<w.from||ts>w.to||!(/^[A-Z0-9_]{1,40}USDT$/).test(symbol)||!['CONTRACT_MAIN_SETTLE_FEE_USER_IN','CONTRACT_MAIN_SETTLE_FEE_USER_OUT','FIXED_SETTLE_FEE_USER_IN','FIXED_SETTLE_FEE_USER_OUT'].includes(kind)||!Number.isFinite(amount)||amount!== (kind.endsWith('_IN')?1:-1)*Math.abs(amount))return json({},400)
+ batch.push(db.prepare('INSERT OR IGNORE INTO ledger_funding(scope,id,ts,symbol,kind,amount) VALUES(?,?,?,?,?,?)').bind(scope,id,ts,symbol,kind,String(amount)))
+ }
+ for(let i=0;i<batch.length;i+=75)await db.batch(batch.slice(i,i+75))
+ }
+ if(warn)await db.prepare('INSERT INTO funding_sync(scope,first,last,warning) VALUES(?,?,0,?) ON CONFLICT(scope) DO UPDATE SET warning=excluded.warning').bind(scope,w.first,warn).run()
+ else await db.prepare("INSERT OR REPLACE INTO funding_sync(scope,first,last,warning) VALUES(?,?,?,'')").bind(scope,w.first,w.to).run()
+ return json({ok:true})
+ }
  if(body.op==='begin'){
+
  await db.prepare('INSERT OR IGNORE INTO ledger_state(scope) VALUES(?)').bind(scope).run()
  const lock=now+240000
  const row=await db.prepare('UPDATE ledger_state SET lockUntil=? WHERE scope=? AND lockUntil<? AND last<? AND NOT EXISTS (SELECT 1 FROM ledger_retry WHERE scope=? AND due>?) RETURNING last').bind(lock,scope,now,now-180000,scope,now).first()
@@ -67,7 +101,7 @@ export default {async fetch(req,e){
  db.prepare('DELETE FROM ledger_events WHERE scope=? AND rowid NOT IN (SELECT rowid FROM ledger_events WHERE scope=? ORDER BY ts DESC,rowid DESC LIMIT 40)').bind(scope,scope),
  db.prepare('INSERT OR REPLACE INTO ledger_retry(scope,failures,due) VALUES(?,?,?)').bind(scope,failures,due),
  db.prepare('UPDATE ledger_state SET last=?,lockUntil=0,warning=? WHERE scope=? AND lockUntil=?').bind(failed?state.last:end,warning,scope,lock)])
- return json({ok:true})
+ return json({ok:true,window:failed?null:await windowFor(end)})
  }catch{return json({},500)}
 }}
 
