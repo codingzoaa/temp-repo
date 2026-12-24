@@ -52,10 +52,11 @@ export default {async fetch(req,e){
  msg+=/^(HTTP [0-9]{3}|FORMAT|NETWORK|HISTORY|TIMEOUT)$/.test(String(body.reason))?String(body.reason):'ERROR'
  }else{
  const batch=[]
- for(const [uid,[ts,line]] of rows){
+ for(const [uid,[ts,line,kind='']] of rows){
+ if(!['','open','close'].includes(kind))return json({},400)
  const [date,s,side,q,price,fee,pnl,...extra]=line.split(',')
  if(!Number.isSafeInteger(ts)||ts<start||ts>end||new Date(ts).toISOString()!==date||extra.length||!(/^[A-Z0-9_]{1,40}USDT$/).test(s)||!uid.startsWith(s+':')||!/^[A-Z0-9_]+:[a-zA-Z0-9_-]{1,90}$/.test(uid)||!['buy','sell'].includes(side)||![q,price,fee,pnl].every(n=>n&&Number.isFinite(+n)&&String(+n)===n)||+q<=0||+price<=0||+fee<0)return json({},400)
- batch.push(db.prepare('INSERT OR IGNORE INTO ledger_fills(scope,uid,ts,line) VALUES(?,?,?,?)').bind(scope,uid,ts,line))
+ batch.push(db.prepare('INSERT OR IGNORE INTO ledger_fills(scope,uid,ts,line) VALUES(?,?,?,?)').bind(scope,uid,ts,kind?line+','+kind:line))
  }
  for(let i=0;i<batch.length;i+=75)await db.batch(batch.slice(i,i+75))
  msg+=rows.length+'건 확인 · '+(end<endAt?'과거 자료 보충 중':'완료')
@@ -69,3 +70,4 @@ export default {async fetch(req,e){
  return json({ok:true})
  }catch{return json({},500)}
 }}
+
