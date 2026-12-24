@@ -13,11 +13,18 @@ let calls=0
 import ingest from './ingest.mjs'
 import {collect} from './collector.mjs'
 e.INGEST_TOKEN='x'.repeat(48);e.SOURCE='linux'
-let failed=false
+let failed=false,deny=false;const ts=Date.now()-20000
 global.fetch=async(url,opts)=>{
 if(url.includes('cloudflareaccess.com'))return Response.json({keys:[key]})
 if(url.includes('.workers.dev'))return ingest.fetch(new Request(url,opts),e)
 if(failed)return Response.json({code:'403'},{status:403})
+if(url.includes('financial-records')){
+ if(deny)return Response.json({code:'40014'})
+ const p=new URL(url).searchParams,type=p.get('type')
+ const first=!p.get('cursor')
+ const rec={type,coin:'USDT',symbol:'BTCUSDT',id:type,ts:String(ts),amount:type.endsWith('_IN')?'1.2':'-2'}
+ return Response.json({code:'00000',data:{list:first?[rec,rec]:[],cursor:first?'2':''}})
+}
 const row={symbol:'BTCUSDT',tradeSide:'close',execId:'2',createdTime:String(Date.now()-30000),side:'buy',execQty:'1',execPrice:'100',feeDetail:[{feeCoin:'USDT',fee:'1'}],execPnl:'5.00'}
 return Response.json({code:'00000',data:{list:[row,row]}})
 }
@@ -40,14 +47,23 @@ failed=false;e.SOURCE='actions';await collect(e)
 assert.equal(db.prepare('SELECT count(*) n FROM ledger_fills').get().n,1)
 assert(db.prepare('SELECT last FROM ledger_state').get().last>last)
 assert(db.prepare('SELECT line FROM ledger_fills').get().line.endsWith(',close'))
+const history=async()=> (await (await ask('/history',jwt)).json())
+const fees=(await history()).funding
+assert.equal(fees.length,4)
+assert.equal((await history()).sync.warning,'')
+deny=true;db.exec('UPDATE ledger_state SET last=last-500000')
+assert.match(await collect(e),/BITGET 40014/)
+assert.equal((await history()).funding.length,4)
+assert.equal((await history()).sync.warning,'BITGET 40014')
+assert.equal((await history()).retry.failures,0)
 const html=await (await ask('/',jwt)).text()
 assert.equal((await ask('/legacy',jwt)).status,200)
 const els={},document={getElementById(id){return els[id]??={value:id==='period'?'0':'',setAttribute(){}}}}
 const sample=[-1,11,-5,-3,9].map((n,i)=>new Date(Date.UTC(2026,11,24,15,i)).toISOString()+',BTCUSDT,buy,1,100,1,'+(n+1)+(i===0?'':',close'))
-const api=new Function('document','setInterval','fetch','localStorage',html.split('<script>')[1].split('</script>')[0]+';return {stats,curve,parseLine,dir,refresh}')(
- document,()=>{},async()=>({ok:true,json:async()=>({mode:'uf',rows:sample})}),{getItem:()=>null})
+const api=new Function('document','setInterval','fetch','localStorage',html.split('<script>')[1].split('</script>')[0]+';return {stats,curve,parseLine,dir,refresh,fundRow}')(
+ document,()=>{},async()=>({ok:true,json:async()=>({mode:'uf',rows:sample,funding:fees})}),{getItem:()=>null})
 await new Promise(r=>setTimeout(r,5))
-assert.match(els.state.textContent,/5건/)
+assert.match(els.state.textContent,/9건/)
 const a=sample.map(api.parseLine),s=api.stats(a),c=api.curve(a,90)
 assert.equal(a[0].day,'2026-12-25')
 assert.deepEqual([s.net,s.w,s.l,s.current,s.max,s.rate,s.ev],[11,2,2,0,2,50,3])
@@ -56,5 +72,11 @@ assert.equal(api.curve(a,0).percent,null)
 assert.deepEqual(['one','hedge',''].map(m=>api.dir(a[1],m)),['숏','롱','미분류'])
 assert.equal(api.stats([]).rate,null)
 assert.match(els.trades.innerHTML,/BTCUSDT/)
+assert.match(els.fk.innerHTML,/-1.6/)
+assert.match(els.kpis.innerHTML,/9.4/)
+const mixed=a.concat(fees.map(api.fundRow))
+assert.equal(api.stats(mixed).net,9.4)
+assert.equal(api.stats(mixed).n,4)
+assert.equal(api.curve(mixed,90).values.at(-1),99.4)
 console.log('PASS')
 
