@@ -87,26 +87,51 @@ async function query(path,p,e){
  return o.data
 }
 
+class FundingFormat extends Safe{
+ constructor(field){super('FORMAT');this.field=field}
+}
+const fundingKinds=['CONTRACT_MAIN_SETTLE_FEE_USER_IN','CONTRACT_MAIN_SETTLE_FEE_USER_OUT','FIXED_SETTLE_FEE_USER_IN','FIXED_SETTLE_FEE_USER_OUT']
+const upper=v=>typeof v==='string'?v.trim().toUpperCase():''
 async function getFunding(w,e){
- const records=new Map()
- for(const type of ['CONTRACT_MAIN_SETTLE_FEE_USER_IN','CONTRACT_MAIN_SETTLE_FEE_USER_OUT','FIXED_SETTLE_FEE_USER_IN','FIXED_SETTLE_FEE_USER_OUT']){
- const seen=new Set()
+ const records=new Map(),seen=new Set()
  let cursor=''
  for(;;){
- const data=await query('/api/v3/account/financial-records',{category:'USDT-FUTURES',coin:'USDT',type,startTime:w.from,endTime:w.to,limit:100,...(cursor?{cursor}:{})},e)
- if(!Array.isArray(data?.list))throw new Safe('FORMAT')
- for(const r of data.list){
- const ts=Number(r.ts),symbol=r.symbol,id=r.id,kind=r.type
- if(kind!==type||r.coin!=='USDT'||typeof id!=='string'||!/^[\w-]{1,100}$/.test(id)||!Number.isSafeInteger(ts)||ts<w.from||ts>w.to||!/^[A-Z0-9_]{1,40}USDT$/.test(symbol)||!(/^[+-]?\d+(\.\d+)?$/).test(r.amount)||!Number.isFinite(+r.amount))throw new Safe('FORMAT')
- records.set(id,{ts,symbol,id,kind,amount:(type.endsWith('_IN')?1:-1)*Math.abs(+r.amount)})
+ const data=await query('/api/v3/account/financial-records',{category:'USDT-FUTURES',coin:'USDT',startTime:w.from,endTime:w.to,limit:100,...(cursor?{cursor}:{})},e)
+ const list=Array.isArray(data)?data:data?.list
+ if(!Array.isArray(list))throw new FundingFormat(data==null?'DATA':'LIST')
+ for(const r of list){
+ const kind=upper(r?.type)
+ if(!kind)throw new FundingFormat('TYPE')
+ if(!fundingKinds.includes(kind)){
+ if(kind.includes('SETTLE_FEE_USER')&&!kind.startsWith('RWA_'))throw new FundingFormat('TYPE')
+ continue
  }
- if(records.size>3600||seen.size>40)throw new Safe('LIMIT')
- if(!data.list.length||!data.cursor)break
+ if(upper(r.coin)!=='USDT')throw new FundingFormat('COIN')
+ const id=Number.isSafeInteger(r.id)?String(r.id):r.id
+ if(typeof id!=='string'||!/^[\w-]{1,100}$/.test(id))throw new FundingFormat('ID')
+ const ts=Number(r.ts)
+ if(!Number.isSafeInteger(ts)||ts<=0)throw new FundingFormat('TIME')
+ if(ts<w.from||ts>w.to)throw new FundingFormat('WINDOW')
+ const symbol=upper(r.symbol).replace(/_UMCBL$/,'').replace(/[-/]USDT$/,'USDT')
+ if(!/^[A-Z0-9_]{1,40}USDT$/.test(symbol))throw new FundingFormat('SYMBOL')
+ const raw=String(r.amount??'').trim()
+ if(!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(raw)||!Number.isFinite(+raw))throw new FundingFormat('AMOUNT')
+ const amount=(kind.endsWith('_IN')?1:-1)*Math.abs(+raw)
+ const prev=records.get(id)
+ if(prev&&(prev.ts!==ts||prev.amount!==amount||prev.symbol!==symbol||prev.kind!==kind))throw new FundingFormat('DUPLICATE')
+ records.set(id,{ts,symbol,id,kind,amount})
+ }
+ if(records.size>3600||seen.size>100)throw new Safe('LIMIT')
+ if(!list.length)break
+ if(!data.cursor||data.cursor==='0'){
+ if(Array.isArray(data)&&list.length>=100)throw new FundingFormat('PAGE')
+ break
+ }
+ if(typeof data.cursor!=='string'&&!Number.isSafeInteger(data.cursor))throw new FundingFormat('CURSOR')
  cursor=String(data.cursor)
- if(seen.has(cursor))throw new Safe('FORMAT')
+ if(seen.has(cursor))throw new FundingFormat('CURSOR')
  seen.add(cursor)
- await new Promise(resolve=>setTimeout(resolve,65))
- }
+ await new Promise(resolve=>setTimeout(resolve,75))
  }
  return [...records.values()]
 }
@@ -136,13 +161,14 @@ export async function collect(e){
  if(!result.ok)throw Error()
  const w=result.window
  if(!w)return '체결 저장 완료 · 펀딩비 수집 서버 업데이트 대기'
- let items=[],warning=''
+ let items=[],warning='',detail=''
  try{items=await getFunding(w,e)}catch(err){
+ if(err instanceof FundingFormat)detail=' · '+err.field
  const m=err.message||''
  warning=m.match(/Bitget (\d{5,6})/)?.[0]?.toUpperCase()||m.match(/HTTP \d{3}/)?.[0]||(['FORMAT','LIMIT'].includes(m)?m:'NETWORK')
  }
  if(!(await send({op:'funding',...w,items,warning})).ok)throw Error()
- return '체결 저장 완료 · 펀딩비 '+(warning?'조회 실패 '+warning:items.length+'건 확인'+(w.to<w.until?' · 이전 정산 보충 중':' · 완료'))
+ return '체결 저장 완료 · 펀딩비 '+(warning?'조회 실패 '+warning+detail:items.length+'건 확인'+(w.to<w.until?' · 이전 정산 보충 중':' · 완료'))
 }
 if(process.argv[1]&&import.meta.url===(await import('node:url')).pathToFileURL(process.argv[1]).href){
  try{const summary=await collect(process.env);console.log(summary);if(process.env.GITHUB_STEP_SUMMARY)await (await import('node:fs/promises')).appendFile(process.env.GITHUB_STEP_SUMMARY,summary+'\n')}catch{console.error('Collection incomplete');process.exitCode=1}
