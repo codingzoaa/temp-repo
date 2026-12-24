@@ -1,0 +1,20 @@
+name: Bitget connectivity
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/bitget-probe.yml]
+permissions: {}
+jobs:
+  public-time:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check public clock without credentials
+        run: |
+          node --input-type=module <<'JS'
+          const r=await fetch('https://api.bitget.com/api/v2/public/time',{redirect:'error',signal:AbortSignal.timeout(15000)})
+          const obj=await r.json().catch(()=>null)
+          console.log('Bitget public clock HTTP',r.status)
+          if (!r.ok || obj?.code!=='00000' || !Number(obj.data?.serverTime)) process.exit(1)
+          JS
