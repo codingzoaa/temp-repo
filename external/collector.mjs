@@ -93,12 +93,34 @@ class FundingFormat extends Safe{
 const fundingKinds=['CONTRACT_MAIN_SETTLE_FEE_USER_IN','CONTRACT_MAIN_SETTLE_FEE_USER_OUT','FIXED_SETTLE_FEE_USER_IN','FIXED_SETTLE_FEE_USER_OUT']
 const upper=v=>typeof v==='string'?v.trim().toUpperCase():''
 async function getFunding(w,e){
+ // Retry the whole window without the optional coin filter. Never combine
+ // cursors across different queries or advance on an ambiguous first page.
+ try{return await fundingPages(w,e,true)}
+ catch(err){
+ if(!(err instanceof FundingFormat)||!err.field.startsWith('LIST_'))throw err
+ return fundingPages(w,e,false)
+ }
+}
+async function fundingPages(w,e,byCoin){
  const records=new Map(),seen=new Set()
- let cursor=''
+ let cursor='',previous=0
  for(;;){
- const data=await query('/api/v3/account/financial-records',{category:'USDT-FUTURES',coin:'USDT',startTime:w.from,endTime:w.to,limit:100,...(cursor?{cursor}:{})},e)
+ const params={category:'USDT-FUTURES',...(byCoin?{coin:'USDT'}:{}),startTime:w.from,endTime:w.to,limit:100,...(cursor?{cursor}:{})}
+ const request=()=>query('/api/v3/account/financial-records',params,e)
+ let data=await request()
+ const terminal=d=>d&&typeof d==='object'&&!Array.isArray(d)&&d.list==null&&[null,undefined,'','0',0].includes(d.cursor)&&Object.keys(d).every(k=>k==='list'||k==='cursor')
+ if(cursor&&previous>0&&previous<100&&terminal(data)){
+ // Confirm the null sentinel after a non-full page before accepting EOF.
+ await new Promise(resolve=>setTimeout(resolve,150))
+ data=await request()
+ if(terminal(data))break
+ }
  const list=Array.isArray(data)?data:data?.list
- if(!Array.isArray(list))throw new FundingFormat(data==null?'DATA':'LIST')
+ if(!Array.isArray(list)){
+ const shape=data==null?'DATA_NULL':data.list===null?'NULL':data.list===undefined?'MISSING':'INVALID'
+ throw new FundingFormat('LIST_'+(cursor?'NEXT_':'FIRST_')+shape)
+ }
+ previous=list.length
  for(const r of list){
  // UTA financial records use MARGIN_ for isolated settlements.
  // Preserve the FIXED_ storage convention used by deployed D1 and viewer.
@@ -110,6 +132,7 @@ async function getFunding(w,e){
  if(kind.includes('SETTLE_FEE_USER')&&!kind.startsWith('RWA_'))throw new FundingFormat('TYPE_UNKNOWN')
  continue
  }
+ if(!byCoin&&upper(r.coin)&&upper(r.coin)!=='USDT')continue
  if(upper(r.coin)!=='USDT')throw new FundingFormat('COIN')
  const id=Number.isSafeInteger(r.id)?String(r.id):r.id
  if(typeof id!=='string'||!/^[\w-]{1,100}$/.test(id))throw new FundingFormat('ID')
@@ -177,4 +200,5 @@ export async function collect(e){
 if(process.argv[1]&&import.meta.url===(await import('node:url')).pathToFileURL(process.argv[1]).href){
  try{const summary=await collect(process.env);console.log(summary);if(process.env.GITHUB_STEP_SUMMARY)await (await import('node:fs/promises')).appendFile(process.env.GITHUB_STEP_SUMMARY,summary+'\n')}catch{console.error('Collection incomplete');process.exitCode=1}
 }
+
 
