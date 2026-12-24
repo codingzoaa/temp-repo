@@ -97,7 +97,7 @@ export async function collect(e){
  return r.json()
  }
  const {skip,lock,start,end}=await send({op:'begin'})
- if(skip)return
+ if(skip)return '조회 건너뜀 · 다른 수집이 진행 중이거나 다음 조회 대기 중'
  let rows
  try{
  if(start<Date.now()-89*86400000)throw new Safe('HISTORY')
@@ -108,7 +108,8 @@ export async function collect(e){
  await send({op:'fail',lock,reason});console.error('Bitget',reason);throw Error()
  }
  if(!(await send({op:'commit',rows,lock})).ok)throw Error()
+ return '비트겟 조회 및 D1 저장 처리 완료 · 새 체결이 없는 경우 포함'
 }
 if(process.argv[1]&&import.meta.url===(await import('node:url')).pathToFileURL(process.argv[1]).href){
- try{await collect(process.env);console.log('Collector finished')}catch{console.error('Collection incomplete');process.exitCode=1}
+ try{const summary=await collect(process.env);console.log(summary);if(process.env.GITHUB_STEP_SUMMARY)await (await import('node:fs/promises')).appendFile(process.env.GITHUB_STEP_SUMMARY,summary+'\n')}catch{console.error('Collection incomplete');process.exitCode=1}
 }
