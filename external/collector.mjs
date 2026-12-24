@@ -100,10 +100,14 @@ async function getFunding(w,e){
  const list=Array.isArray(data)?data:data?.list
  if(!Array.isArray(list))throw new FundingFormat(data==null?'DATA':'LIST')
  for(const r of list){
- const kind=upper(r?.type)
- if(!kind)throw new FundingFormat('TYPE')
+ // UTA financial records use MARGIN_ for isolated settlements.
+ // Preserve the FIXED_ storage convention used by deployed D1 and viewer.
+ const rawKind=upper(r?.type)
+ if(!rawKind)throw new FundingFormat(r?.type==null?'TYPE_MISSING':'TYPE_INVALID')
+ const kind=rawKind==='MARGIN_SETTLE_FEE_USER_IN'||rawKind==='MARGIN_SETTLE_FEE_USER_OUT'
+   ?rawKind.replace(/^MARGIN_/,'FIXED_'):rawKind
  if(!fundingKinds.includes(kind)){
- if(kind.includes('SETTLE_FEE_USER')&&!kind.startsWith('RWA_'))throw new FundingFormat('TYPE')
+ if(kind.includes('SETTLE_FEE_USER')&&!kind.startsWith('RWA_'))throw new FundingFormat('TYPE_UNKNOWN')
  continue
  }
  if(upper(r.coin)!=='USDT')throw new FundingFormat('COIN')
