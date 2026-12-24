@@ -31,7 +31,7 @@ async function fills(mode,start,end,e){
  if(uta&&f&&r.tradeSide==='open'&&(pnl==null||pnl===''))pnl=0
  if(!id||f&&(pnl==null||pnl===''||!Number.isFinite(+pnl)))throw new Safe('체결 ID 또는 실현손익이 누락됐습니다.')
  if(!['buy','sell'].includes(r.side)||!Number.isFinite(price*q+fee)||q<=0||price<=0)throw new Safe('체결 방향·수량·가격 형식 오류')
- map.set(s+':'+id,[Date.parse(time),[time,s,r.side,q,price,fee,pnl].join(',')])
+ map.set(s+':'+id,[Date.parse(time),[time,s,r.side,q,price,fee,pnl].join(','),['open','close'].includes(r.tradeSide)?r.tradeSide:''])
  }
  if(batch.length<100||(uta&&!data.cursor))break
  let cursor=uta?data.cursor:f?data.endId:batch.at(-1).tradeId
@@ -113,3 +113,4 @@ export async function collect(e){
 if(process.argv[1]&&import.meta.url===(await import('node:url')).pathToFileURL(process.argv[1]).href){
  try{const summary=await collect(process.env);console.log(summary);if(process.env.GITHUB_STEP_SUMMARY)await (await import('node:fs/promises')).appendFile(process.env.GITHUB_STEP_SUMMARY,summary+'\n')}catch{console.error('Collection incomplete');process.exitCode=1}
 }
+
