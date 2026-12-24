@@ -24,6 +24,13 @@ if(url.includes('financial-records')){
  assert.equal(p.has('type'),false)
  const first=!p.get('cursor')
  const rec=['CONTRACT_MAIN_SETTLE_FEE_USER_IN','CONTRACT_MAIN_SETTLE_FEE_USER_OUT','MARGIN_SETTLE_FEE_USER_IN','MARGIN_SETTLE_FEE_USER_OUT'].map((type,i)=>({type:type.toLowerCase(),coin:'usdt',symbol:'btc-usdt',id:i,ts:String(ts),amount:bad?'':type.endsWith('_IN')?'1.2e0':'-2'}))
+ if(variant==='missingEnd')return Response.json({code:'00000',data:first?{list:rec,cursor:'last'}:{cursor:''}})
+ if(variant==='nullEnd')return Response.json({code:'00000',data:{list:first?rec:null,cursor:first?'last':''}})
+ if(variant==='nullFirst'||(variant==='fallback'&&p.has('coin')))return Response.json({code:'00000',data:{list:null,cursor:''}})
+ if(variant==='fallback')return Response.json({code:'00000',data:{list:rec}})
+ if(variant==='noList')return Response.json({code:'00000',data:{}})
+ if(variant==='full')return Response.json({code:'00000',data:{list:first?Array(100).fill(rec[0]):null,cursor:first?'more':''}})
+ if(variant==='empty')return Response.json({code:'00000',data:{list:[]}})
  if(variant==='legacy')for(const r of rec)r.type=r.type.replace(/^margin_/,'fixed_')
  else if(variant)rec[2].type=variant==='missing'?null:'OTHER_SETTLE_FEE_USER_IN'
  return Response.json({code:'00000',data:{list:first?[{type:'RWA_FIXED_SETTLE_FEE_USER_IN'},{type:'ORDER_DEALT_IN'},rec[0],rec[0],rec[1]]:rec.slice(2),cursor:first?'2':''}})
@@ -80,6 +87,19 @@ for(const name of ['missing','unknown']){
  assert.equal((await history()).sync.last,anchor)
  assert.equal((await history()).funding.length,4)
 }
+for(const [name,code] of [['nullFirst','FIRST_NULL'],['full','NEXT_NULL'],['noList','FIRST_MISSING']]){
+ variant=name
+ db.exec('UPDATE ledger_state SET last=last-500000')
+ assert.match(await collect(e),new RegExp('LIST_'+code))
+ assert.equal((await history()).sync.last,anchor)
+}
+for(const name of ['nullEnd','missingEnd','fallback','empty']){
+ variant=name
+ db.exec('UPDATE ledger_state SET last=last-500000')
+ assert.match(await collect(e),name==='empty'?/0건 확인/:/4건 확인/)
+ assert.equal((await history()).funding.length,4)
+ assert.equal((await history()).sync.warning,'')
+}
 const html=await (await ask('/',jwt)).text()
 assert.equal((await ask('/legacy',jwt)).status,200)
 const els={},document={getElementById(id){return els[id]??={value:id==='period'?'0':'',setAttribute(){}}}}
@@ -103,4 +123,5 @@ assert.equal(api.stats(mixed).net,9.4)
 assert.equal(api.stats(mixed).n,4)
 assert.equal(api.curve(mixed,90).values.at(-1),99.4)
 console.log('PASS')
+
 
