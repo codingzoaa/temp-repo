@@ -86,6 +86,30 @@ async function query(path,p,e){
  }
  return o.data
 }
+
+async function getFunding(w,e){
+ const records=new Map()
+ for(const type of ['CONTRACT_MAIN_SETTLE_FEE_USER_IN','CONTRACT_MAIN_SETTLE_FEE_USER_OUT','FIXED_SETTLE_FEE_USER_IN','FIXED_SETTLE_FEE_USER_OUT']){
+ const seen=new Set()
+ let cursor=''
+ for(;;){
+ const data=await query('/api/v3/account/financial-records',{category:'USDT-FUTURES',coin:'USDT',type,startTime:w.from,endTime:w.to,limit:100,...(cursor?{cursor}:{})},e)
+ if(!Array.isArray(data?.list))throw new Safe('FORMAT')
+ for(const r of data.list){
+ const ts=Number(r.ts),symbol=r.symbol,id=r.id,kind=r.type
+ if(kind!==type||r.coin!=='USDT'||typeof id!=='string'||!/^[\w-]{1,100}$/.test(id)||!Number.isSafeInteger(ts)||ts<w.from||ts>w.to||!/^[A-Z0-9_]{1,40}USDT$/.test(symbol)||!(/^[+-]?\d+(\.\d+)?$/).test(r.amount)||!Number.isFinite(+r.amount))throw new Safe('FORMAT')
+ records.set(id,{ts,symbol,id,kind,amount:(type.endsWith('_IN')?1:-1)*Math.abs(+r.amount)})
+ }
+ if(records.size>3600||seen.size>40)throw new Safe('LIMIT')
+ if(!data.list.length||!data.cursor)break
+ cursor=String(data.cursor)
+ if(seen.has(cursor))throw new Safe('FORMAT')
+ seen.add(cursor)
+ await new Promise(resolve=>setTimeout(resolve,65))
+ }
+ }
+ return [...records.values()]
+}
 export async function collect(e){
  const source=e.SOURCE
  if(!['linux','actions'].includes(source)||!e.BITGET_API_KEY||!e.BITGET_SECRET_KEY||!e.BITGET_PASSPHRASE||!e.INGEST_TOKEN||e.INGEST_TOKEN.length<40)throw Error()
@@ -107,8 +131,18 @@ export async function collect(e){
  const reason=err.message.match(/HTTP [0-9]{3}/)?.[0]||(err.message==='HISTORY'?'HISTORY':err instanceof Safe?'FORMAT':'NETWORK')
  await send({op:'fail',lock,reason});console.error('Bitget',reason);throw Error()
  }
- if(!(await send({op:'commit',rows,lock})).ok)throw Error()
- return '비트겟 조회 및 D1 저장 처리 완료 · 새 체결이 없는 경우 포함'
+
+ const result=await send({op:'commit',rows,lock})
+ if(!result.ok)throw Error()
+ const w=result.window
+ if(!w)return '체결 저장 완료 · 펀딩비 수집 서버 업데이트 대기'
+ let items=[],warning=''
+ try{items=await getFunding(w,e)}catch(err){
+ const m=err.message||''
+ warning=m.match(/Bitget (\d{5,6})/)?.[0]?.toUpperCase()||m.match(/HTTP \d{3}/)?.[0]||(['FORMAT','LIMIT'].includes(m)?m:'NETWORK')
+ }
+ if(!(await send({op:'funding',...w,items,warning})).ok)throw Error()
+ return '체결 저장 완료 · 펀딩비 '+(warning?'조회 실패 '+warning:items.length+'건 확인'+(w.to<w.until?' · 이전 정산 보충 중':' · 완료'))
 }
 if(process.argv[1]&&import.meta.url===(await import('node:url')).pathToFileURL(process.argv[1]).href){
  try{const summary=await collect(process.env);console.log(summary);if(process.env.GITHUB_STEP_SUMMARY)await (await import('node:fs/promises')).appendFile(process.env.GITHUB_STEP_SUMMARY,summary+'\n')}catch{console.error('Collection incomplete');process.exitCode=1}
