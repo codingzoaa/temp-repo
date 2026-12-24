@@ -31,11 +31,18 @@ if(url.includes('financial-records')){
  if(variant==='noList')return Response.json({code:'00000',data:{}})
  if(variant==='full')return Response.json({code:'00000',data:{list:first?Array(100).fill(rec[0]):null,cursor:first?'more':''}})
  if(variant==='empty')return Response.json({code:'00000',data:{list:[]}})
+ if(variant==='overlap')return Response.json({code:'00000',data:{list:[]}})
  if(variant==='legacy')for(const r of rec)r.type=r.type.replace(/^margin_/,'fixed_')
  else if(variant)rec[2].type=variant==='missing'?null:'OTHER_SETTLE_FEE_USER_IN'
  return Response.json({code:'00000',data:{list:first?[{type:'RWA_FIXED_SETTLE_FEE_USER_IN'},{type:'ORDER_DEALT_IN'},rec[0],rec[0],rec[1]]:rec.slice(2),cursor:first?'2':''}})
 }
 const row={symbol:'BTCUSDT',tradeSide:'close',execId:'2',createdTime:String(Date.now()-30000),side:'buy',execQty:'1',execPrice:'100',feeDetail:[{feeCoin:'USDT',fee:'1'}],execPnl:'5.00'}
+if(variant==='nullFill')return Response.json({code:'00000',data:{list:null}})
+if(variant==='overlap'){
+ const q=new URL(url).searchParams
+ if(+q.get('endTime')-q.get('startTime')<86400000)return Response.json({code:'00000',data:{list:null}})
+ return Response.json({code:'00000',data:{list:[{...row,execId:'old',createdTime:String(Date.now()-86400000)},row]}})
+}
 return Response.json({code:'00000',data:{list:[row,row]}})
 }
 const origin='https://example.workers.dev'
@@ -122,6 +129,17 @@ const mixed=a.concat(fees.map(api.fundRow))
 assert.equal(api.stats(mixed).net,9.4)
 assert.equal(api.stats(mixed).n,4)
 assert.equal(api.curve(mixed,90).values.at(-1),99.4)
+variant='overlap'
+db.exec('UPDATE ledger_state SET last=last-500000')
+assert.match(await collect(e),/0건 확인/)
+assert.equal((await history()).rows.length,1)
+variant='nullFill'
+db.exec('UPDATE ledger_state SET last=last-500000')
+const before=await history()
+await assert.rejects(collect(e))
+assert.equal((await history()).last,before.last)
+assert.equal((await history()).sync.last,before.sync.last)
 console.log('PASS')
+
 
 
