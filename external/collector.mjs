@@ -5,10 +5,24 @@ async function fills(mode,start,end,e){
  if(uta)p.category=f?'USDT-FUTURES':'SPOT';else if(f)p.productType='USDT-FUTURES'
  const map=new Map(),seen=new Set()
  while(true){
- let data=await query(path,p,e),batch=uta?data?.list:f?data?.fillList:data
+ let data=await query(path,p,e),batch=uta?(Array.isArray(data)?data:data?.list):f?data?.fillList:data
+ // Some empty incremental windows return no list. Require a real list from
+ // an overlapping query before advancing the checkpoint. Keep the original bounds.
+ if(uta&&!Array.isArray(batch)&&!p.cursor){
+ p.startTime=Math.max(Date.now()-89*86400000,Math.min(start-3600000,end-7*86400000))
+ data=await query(path,p,e)
+ batch=Array.isArray(data)?data:data?.list
+ }
+ if(uta&&!Array.isArray(batch))throw new Safe(data==null?'체결 응답 데이터 누락':data.list===null?'체결 목록 null':data.list===undefined?'체결 목록 필드 누락':'체결 목록 형식 오류')
+ if(uta&&Array.isArray(data)&&batch.length>=100)throw new Safe('체결 페이지 정보 누락')
  if(!Array.isArray(batch))throw new Safe('체결 응답 형식을 확인할 수 없습니다.')
  for(let r of batch){
- if(!r?.symbol)throw new Safe('체결 종목 누락')
+ if(uta){
+ const ts=Number(r?.createdTime)
+ if(!Number.isSafeInteger(ts)||ts<p.startTime||ts>end)throw new Safe('체결 시각 오류')
+ if(ts<start)continue
+ }
+ if(typeof r?.symbol!=='string'||!r.symbol)throw new Safe('체결 종목 누락')
  let s=r.symbol.toUpperCase();if(!s.endsWith('USDT'))continue
  if(!/^[A-Z0-9_]+$/.test(s))throw new Safe('지원하지 않는 종목 형식입니다.')
  let price=Number(uta?r.execPrice:f?r.price:r.priceAvg),q=Number(uta?r.execQty:f?r.baseVolume:r.size),fee=0
@@ -181,7 +195,12 @@ export async function collect(e){
  for(const entry of rows){const v=entry[1][1].split(',');v[6]=String(+v[6]);entry[1][1]=v.join(',')}
  }catch(err){
  const reason=err.message.match(/HTTP [0-9]{3}/)?.[0]||(err.message==='HISTORY'?'HISTORY':err instanceof Safe?'FORMAT':'NETWORK')
- await send({op:'fail',lock,reason});console.error('Bitget',reason);throw Error()
+ await send({op:'fail',lock,reason})
+ const detail=reason==='FORMAT'?err.message:''
+ const summary='체결 조회 실패 · '+reason+(detail?' · '+detail:'')+' · 펀딩비 조회 전 중단'
+ console.error(summary)
+ if(process.env.GITHUB_STEP_SUMMARY)await (await import('node:fs/promises')).appendFile(process.env.GITHUB_STEP_SUMMARY,summary+'\n')
+ throw Error()
  }
 
  const result=await send({op:'commit',rows,lock})
@@ -200,5 +219,6 @@ export async function collect(e){
 if(process.argv[1]&&import.meta.url===(await import('node:url')).pathToFileURL(process.argv[1]).href){
  try{const summary=await collect(process.env);console.log(summary);if(process.env.GITHUB_STEP_SUMMARY)await (await import('node:fs/promises')).appendFile(process.env.GITHUB_STEP_SUMMARY,summary+'\n')}catch{console.error('Collection incomplete');process.exitCode=1}
 }
+
 
 
