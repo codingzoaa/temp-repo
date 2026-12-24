@@ -13,17 +13,18 @@ let calls=0
 import ingest from './ingest.mjs'
 import {collect} from './collector.mjs'
 e.INGEST_TOKEN='x'.repeat(48);e.SOURCE='linux'
-let failed=false,deny=false;const ts=Date.now()-20000
+let failed=false,deny=false,bad=false;const ts=Date.now()-20000
 global.fetch=async(url,opts)=>{
 if(url.includes('cloudflareaccess.com'))return Response.json({keys:[key]})
 if(url.includes('.workers.dev'))return ingest.fetch(new Request(url,opts),e)
 if(failed)return Response.json({code:'403'},{status:403})
 if(url.includes('financial-records')){
  if(deny)return Response.json({code:'40014'})
- const p=new URL(url).searchParams,type=p.get('type')
+ const p=new URL(url).searchParams
+ assert.equal(p.has('type'),false)
  const first=!p.get('cursor')
- const rec={type,coin:'USDT',symbol:'BTCUSDT',id:type,ts:String(ts),amount:type.endsWith('_IN')?'1.2':'-2'}
- return Response.json({code:'00000',data:{list:first?[rec,rec]:[],cursor:first?'2':''}})
+ const rec=['CONTRACT_MAIN_SETTLE_FEE_USER_IN','CONTRACT_MAIN_SETTLE_FEE_USER_OUT','FIXED_SETTLE_FEE_USER_IN','FIXED_SETTLE_FEE_USER_OUT'].map((type,i)=>({type:type.toLowerCase(),coin:'usdt',symbol:'btc-usdt',id:i,ts:String(ts),amount:bad?'':type.endsWith('_IN')?'1.2e0':'-2'}))
+ return Response.json({code:'00000',data:{list:first?[{type:'ORDER_DEALT_IN'},rec[0],rec[0],rec[1]]:rec.slice(2),cursor:first?'2':''}})
 }
 const row={symbol:'BTCUSDT',tradeSide:'close',execId:'2',createdTime:String(Date.now()-30000),side:'buy',execQty:'1',execPrice:'100',feeDetail:[{feeCoin:'USDT',fee:'1'}],execPnl:'5.00'}
 return Response.json({code:'00000',data:{list:[row,row]}})
@@ -56,6 +57,12 @@ assert.match(await collect(e),/BITGET 40014/)
 assert.equal((await history()).funding.length,4)
 assert.equal((await history()).sync.warning,'BITGET 40014')
 assert.equal((await history()).retry.failures,0)
+deny=false;bad=true
+const anchor=(await history()).sync.last
+db.exec('UPDATE ledger_state SET last=last-500000')
+assert.match(await collect(e),/FORMAT · AMOUNT/)
+assert.equal((await history()).sync.last,anchor)
+assert.equal((await history()).funding.length,4)
 const html=await (await ask('/',jwt)).text()
 assert.equal((await ask('/legacy',jwt)).status,200)
 const els={},document={getElementById(id){return els[id]??={value:id==='period'?'0':'',setAttribute(){}}}}
