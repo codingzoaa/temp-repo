@@ -18,7 +18,7 @@ global.fetch=async(url,opts)=>{
 if(url.includes('cloudflareaccess.com'))return Response.json({keys:[key]})
 if(url.includes('.workers.dev'))return ingest.fetch(new Request(url,opts),e)
 if(failed)return Response.json({code:'403'},{status:403})
-const row={symbol:'BTCUSDT',execId:'2',createdTime:String(Date.now()-30000),side:'buy',execQty:'1',execPrice:'100',feeDetail:[{feeCoin:'USDT',fee:'1'}],execPnl:'5.00'}
+const row={symbol:'BTCUSDT',tradeSide:'close',execId:'2',createdTime:String(Date.now()-30000),side:'buy',execQty:'1',execPrice:'100',feeDetail:[{feeCoin:'USDT',fee:'1'}],execPnl:'5.00'}
 return Response.json({code:'00000',data:{list:[row,row]}})
 }
 const origin='https://example.workers.dev'
@@ -39,4 +39,22 @@ db.exec('UPDATE ledger_retry SET due=0')
 failed=false;e.SOURCE='actions';await collect(e)
 assert.equal(db.prepare('SELECT count(*) n FROM ledger_fills').get().n,1)
 assert(db.prepare('SELECT last FROM ledger_state').get().last>last)
+assert(db.prepare('SELECT line FROM ledger_fills').get().line.endsWith(',close'))
+const html=await (await ask('/',jwt)).text()
+assert.equal((await ask('/legacy',jwt)).status,200)
+const els={},document={getElementById(id){return els[id]??={value:id==='period'?'0':'',setAttribute(){}}}}
+const sample=[-1,11,-5,-3,9].map((n,i)=>new Date(Date.UTC(2026,11,24,15,i)).toISOString()+',BTCUSDT,buy,1,100,1,'+(n+1)+(i===0?'':',close'))
+const api=new Function('document','setInterval','fetch','localStorage',html.split('<script>')[1].split('</script>')[0]+';return {stats,curve,parseLine,dir,refresh}')(
+ document,()=>{},async()=>({ok:true,json:async()=>({mode:'uf',rows:sample})}),{getItem:()=>null})
+await new Promise(r=>setTimeout(r,5))
+assert.match(els.state.textContent,/5건/)
+const a=sample.map(api.parseLine),s=api.stats(a),c=api.curve(a,90)
+assert.equal(a[0].day,'2026-12-25')
+assert.deepEqual([s.net,s.w,s.l,s.current,s.max,s.rate,s.ev],[11,2,2,0,2,50,3])
+assert.deepEqual([c.dd,c.percent,c.top,c.bottom,c.recover],[8,8,2,4,5])
+assert.equal(api.curve(a,0).percent,null)
+assert.deepEqual(['one','hedge',''].map(m=>api.dir(a[1],m)),['숏','롱','미분류'])
+assert.equal(api.stats([]).rate,null)
+assert.match(els.trades.innerHTML,/BTCUSDT/)
 console.log('PASS')
+
