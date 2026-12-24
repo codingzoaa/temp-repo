@@ -1,0 +1,114 @@
+async function fills(mode,start,end,e){
+ const uta=mode[0]=='u',f=mode[1]=='f'
+ const path=uta?'/api/v3/trade/fills':f?'/api/v2/mix/order/fill-history':'/api/v2/spot/trade/fills'
+ let p={endTime:end,startTime:start,limit:100}
+ if(uta)p.category=f?'USDT-FUTURES':'SPOT';else if(f)p.productType='USDT-FUTURES'
+ const map=new Map(),seen=new Set()
+ while(true){
+ let data=await query(path,p,e),batch=uta?data?.list:f?data?.fillList:data
+ if(!Array.isArray(batch))throw new Safe('체결 응답 형식을 확인할 수 없습니다.')
+ for(let r of batch){
+ if(!r?.symbol)throw new Safe('체결 종목 누락')
+ let s=r.symbol.toUpperCase();if(!s.endsWith('USDT'))continue
+ if(!/^[A-Z0-9_]+$/.test(s))throw new Safe('지원하지 않는 종목 형식입니다.')
+ let price=Number(uta?r.execPrice:f?r.price:r.priceAvg),q=Number(uta?r.execQty:f?r.baseVolume:r.size),fee=0
+ r.side=String(r.side).toLowerCase()
+ let details=r.feeDetail
+ if(typeof details==='string'){try{details=JSON.parse(details)}catch{throw new Safe('수수료 응답 해석 실패')}}
+ for(let item of Array.isArray(details)?details:[details]){
+ const raw=uta?item?.fee:item?.totalFee
+ let v=raw==null||raw===''?NaN:Math.abs(Number(raw))
+ if(item)item.feeCoin=String(item.feeCoin).toUpperCase()
+ if(!Number.isFinite(v))throw new Safe('수수료 정보가 없습니다.')
+ if(!v)continue
+ if(item.feeCoin==='USDT')fee+=v
+ else if(!f&&item.feeCoin===s.slice(0,-4)){q+=r.side==='buy'?-v:v;fee+=price*v}
+ else throw new Safe((String(item.feeCoin).toUpperCase()==='BGB'?'BGB':'다른 통화의')+' 수수료를 USDT로 환산한 CSV가 필요합니다.')
+ }
+ if(!Number.isFinite(new Date(Number(uta?r.createdTime:r.cTime)).getTime()))throw new Safe('체결 시각 오류')
+ let id=uta?r.execId:r.tradeId,time=new Date(Number(uta?r.createdTime:r.cTime)).toISOString()
+ let pnl=f?(uta?r.execPnl:r.profit):''
+ if(uta&&f&&r.tradeSide==='open'&&(pnl==null||pnl===''))pnl=0
+ if(!id||f&&(pnl==null||pnl===''||!Number.isFinite(+pnl)))throw new Safe('체결 ID 또는 실현손익이 누락됐습니다.')
+ if(!['buy','sell'].includes(r.side)||!Number.isFinite(price*q+fee)||q<=0||price<=0)throw new Safe('체결 방향·수량·가격 형식 오류')
+ map.set(s+':'+id,[Date.parse(time),[time,s,r.side,q,price,fee,pnl].join(',')])
+ }
+ if(batch.length<100||(uta&&!data.cursor))break
+ let cursor=uta?data.cursor:f?data.endId:batch.at(-1).tradeId
+ if(!cursor||seen.has(cursor))throw new Safe('페이지가 중복되어 조회를 중단했습니다.')
+ seen.add(cursor);p[uta?'cursor':'idLessThan']=cursor
+ if(seen.size>35)throw new Safe('체결이 많아 동기화 한도를 초과했습니다.');await new Promise(done=>setTimeout(done,1100))
+ }
+ return map
+}
+
+const enc=new TextEncoder()
+class Safe extends Error{}
+function hint(o){
+ const t=String(o?.msg||o?.message||o?.error||'').toLowerCase()
+ for(const [pattern,label] of [[/region|country|jurisdiction|geographic/,'지역 제한'],[/whitelist|white list|allowlist/,'허용 목록'],[/rate limit|too many/,'빈도 제한'],[/ip blocked|blocked ip|ip banned/,'IP 차단'],[/signature|passphrase/,'인증']]){
+ if(pattern.test(t))return ' · '+label+' 문구'
+ }
+ return ''
+}
+async function query(path,p,e){
+ const target=path+'?'+new URLSearchParams(Object.entries(p).sort(([a],[b])=>a<b?-1:1))
+ if(![e.BITGET_API_KEY,e.BITGET_PASSPHRASE].every(v=>/^[\x20-\x7e]+$/.test(v)&&v===v.trim()))throw new Safe('API Key 또는 Passphrase의 공백·헤더 문자 확인')
+ const key=await crypto.subtle.importKey('raw',enc.encode(e.BITGET_SECRET_KEY),{name:'HMAC',hash:'SHA-256'},false,['sign'])
+ const stamp=String(Date.now())
+ const sig=await crypto.subtle.sign('HMAC',key,enc.encode(stamp+'GET'+target))
+ let r
+ try{r=await fetch('https://api.bitget.com'+target,{headers:{'Content-Type':'application/json','Accept':'application/json','locale':'en-US','ACCESS-KEY':e.BITGET_API_KEY,'ACCESS-PASSPHRASE':e.BITGET_PASSPHRASE,'ACCESS-SIGN':btoa(String.fromCharCode(...new Uint8Array(sig))),'ACCESS-TIMESTAMP':stamp},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(12000)})}
+ catch(err){
+ let label=['TimeoutError','AbortError'].includes(err.name)?'응답 시간 초과':'연결 실패'
+ let check='실패'
+ try{check='HTTP '+(await fetch('https://api.bitget.com/api/v2/public/time',{redirect:'error',signal:AbortSignal.timeout(6000)})).status}catch{}
+ throw new Safe('체결 '+label+' · 공개 시각 '+check)
+ }
+ const o=await r.json().catch(()=>null)
+ if(!r.ok||o?.code!=='00000'){
+ const code=/^\d{5,6}$/.test(String(o?.code))?String(o.code):''
+ const type=o?'JSON':(r.headers.get('content-type')||'').includes('text/html')?'HTML':'기타'
+ let msg='체결 조회 HTTP '+r.status+' ('+type+')'
+ if(code)msg+=' · Bitget '+code+(code==='40038'?' · API 키의 IP 허용 목록 확인':'')
+ if(!code&&r.status===403){
+ try{
+ const check=await fetch('https://api.bitget.com/api/v2/public/time',{redirect:'error',cache:'no-store',signal:AbortSignal.timeout(6000)})
+ const pub=await check.json().catch(()=>null);msg+=hint(pub);const ok=check.ok&&pub?.code==='00000'
+ msg+=' · 공개 시각 '+(ok?'정상':'HTTP '+check.status)+(ok?' · 체결 요청만 거부됨':check.status===403?' · 공개 요청도 거부됨':'')
+ }catch{msg+=' · 공개 시각 조회 실패'}
+ }
+ const id=r.headers.get('cf-ray')||r.headers.get('x-request-id')||''
+ const err=new Safe(msg+hint(o)+(/^[a-z0-9_-]{6,80}$/i.test(id)?' · 요청 ID '+id:''))
+ const after=r.headers.get('retry-after')
+ if(after)err.until=Number.isFinite(+after)?Date.now()+Number(after)*1000:Date.parse(after)
+ throw err
+ }
+ return o.data
+}
+export async function collect(e){
+ const source=e.SOURCE
+ if(!['linux','actions'].includes(source)||!e.BITGET_API_KEY||!e.BITGET_SECRET_KEY||!e.BITGET_PASSPHRASE||!e.INGEST_TOKEN||e.INGEST_TOKEN.length<40)throw Error()
+ const target='https://bitget-ledger-ingest.kby0991.workers.dev/v1'
+ const scope='uf:'+Buffer.from(await crypto.subtle.digest('SHA-256',enc.encode(e.BITGET_API_KEY))).toString('base64')
+ async function send(data){
+ const r=await fetch(target,{method:'POST',redirect:'error',headers:{authorization:'Bearer '+e.INGEST_TOKEN,'x-source':source,'Content-Type':'application/json'},body:JSON.stringify({scope,...data}),signal:AbortSignal.timeout(45000)})
+ if(!r.ok){console.error('D1 intake HTTP',r.status);throw Error()}
+ return r.json()
+ }
+ const {skip,lock,start,end}=await send({op:'begin'})
+ if(skip)return
+ let rows
+ try{
+ if(start<Date.now()-89*86400000)throw new Safe('HISTORY')
+ rows=Array.from(await fills('uf',start,end,e))
+ for(const entry of rows){const v=entry[1][1].split(',');v[6]=String(+v[6]);entry[1][1]=v.join(',')}
+ }catch(err){
+ const reason=err.message.match(/HTTP [0-9]{3}/)?.[0]||(err.message==='HISTORY'?'HISTORY':err instanceof Safe?'FORMAT':'NETWORK')
+ await send({op:'fail',lock,reason});console.error('Bitget',reason);throw Error()
+ }
+ if(!(await send({op:'commit',rows,lock})).ok)throw Error()
+}
+if(process.argv[1]&&import.meta.url===(await import('node:url')).pathToFileURL(process.argv[1]).href){
+ try{await collect(process.env);console.log('Collector finished')}catch{console.error('Collection incomplete');process.exitCode=1}
+}
