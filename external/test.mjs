@@ -111,7 +111,7 @@ const html=await (await ask('/',jwt)).text()
 assert.equal((await ask('/legacy',jwt)).status,200)
 const els={},document={getElementById(id){return els[id]??={value:id==='period'?'0':'',setAttribute(){}}}}
 const sample=[-1,11,-5,-3,9].map((n,i)=>new Date(Date.UTC(2026,11,24,15,i)).toISOString()+',BTCUSDT,buy,1,100,1,'+(n+1)+(i===0?'':',close'))
-const api=new Function('document','setInterval','fetch','localStorage',html.split('<script>')[1].split('</script>')[0]+';return {stats,curve,parseLine,dir,refresh,fundRow}')(
+const api=new Function('document','setInterval','fetch','localStorage',html.split('<script>')[2].split('</script>')[0]+';return {stats,curve,parseLine,dir,refresh,fundRow}')(
  document,()=>{},async()=>({ok:true,json:async()=>({mode:'uf',rows:sample,funding:fees})}),{getItem:()=>null})
 await new Promise(r=>setTimeout(r,5))
 assert.match(els.state.textContent,/9건/)
@@ -139,7 +139,48 @@ const before=await history()
 await assert.rejects(collect(e))
 assert.equal((await history()).last,before.last)
 assert.equal((await history()).sync.last,before.sync.last)
+for(const route of ['/','/legacy']){
+ const response=await ask(route,jwt)
+ const csp=response.headers.get('content-security-policy')
+ assert.match(csp,/script-src-attr 'none'/)
+ assert(!csp.split(';').find(x=>x.trim().startsWith('script-src ')).includes('unsafe-inline'))
+ const body=await response.text()
+ assert(!/ onclick=/.test(body))
+ const scripts=[...body.matchAll(/<script>([\s\S]*?)<\/script>/g)]
+ assert.equal(scripts.length,2)
+ for(const [,script] of scripts){
+  new Function(script)
+  const hash=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(script))).toString('base64')
+  assert(csp.includes("'sha256-"+hash+"'"))
+ }
+ const elements={},get=id=>elements[id]??={setAttribute(){}}
+ let tick,now=0,shown,tab={}
+ const doc={getElementById:get,querySelector:get,body:{replaceChildren(n){shown=n}},addEventListener(){}}
+ new Function('document','window','localStorage','addEventListener','setInterval','Date',scripts[0][1])(doc,{fetch:async()=>new Response()}, {getItem:()=>null,setItem(){}},(k,fn)=>tab[k]=fn,fn=>tick=fn,{now:()=>now})
+ get('mask').onclick();assert.equal(get('main').hidden,true)
+ get('mask').onclick();assert.equal(get('main').hidden,false)
+ now=599999;tick();assert.equal(shown,undefined)
+ now=600000;tick();assert.equal(shown,get('locked'))
+}
+assert((await history()).audit.some(x=>x.event==='open'))
+const orig=global.fetch
+const opts={...e,TELEGRAM_BOT_TOKEN:'fake',TELEGRAM_CHAT_ID:'fake'}
+const alerts=[]
+global.fetch=async(url,o)=>{assert.equal(url,'https://api.telegram.org/botfake/sendMessage');alerts.push(JSON.parse(o.body));return Response.json({ok:true})}
+const post=(secret='')=>ingest.fetch(new Request('https://example.com/v1',{method:'POST',headers:{authorization:'Bearer '+secret,'x-source':e.SOURCE},body:'{}'}),opts)
+const realNow=Date.now,minuteStart=Math.floor(realNow()/60000)*60000
+Date.now=()=>minuteStart
+db.exec('DELETE FROM ledger_audit')
+for(let i=0;i<7;i++)assert.equal((await post('wrong')).status,403)
+assert.equal(alerts.length,1)
+assert(!JSON.stringify(alerts).includes(e.BITGET_API_KEY))
+for(let i=0;i<60;i++)assert.equal((await post(e.INGEST_TOKEN)).status,409)
+assert.equal((await post(e.INGEST_TOKEN)).status,429)
+global.fetch=orig
+Date.now=realNow
+
 console.log('PASS')
+
 
 
 
