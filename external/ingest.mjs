@@ -1,3 +1,35 @@
+// Aggregate by service and minute. No request headers, identities or account data.
+let bucket=-1,hits=0
+async function limited(req,e,service){
+ const minute=Math.floor(Date.now()/60000)
+ if(bucket!==minute){bucket=minute;hits=0}
+ if(++hits>240)return true
+ if(e.RATE_LIMITER){
+ const {success}=await e.RATE_LIMITER.limit({key:service+':'+(req.headers.get('CF-Connecting-IP')||'unknown')})
+ return !success
+ }
+ return false
+}
+async function audit(e,service,event){
+ const db=e.DB,ts=Date.now(),slot=Math.floor(ts/60000)
+ await db.prepare('CREATE TABLE IF NOT EXISTS ledger_audit(service TEXT,event TEXT,slot INTEGER,ts INTEGER,n INTEGER,PRIMARY KEY(service,event,slot))').run()
+ const row=await db.prepare('INSERT INTO ledger_audit VALUES(?,?,?,?,1) ON CONFLICT(service,event,slot) DO UPDATE SET n=n+1,ts=excluded.ts RETURNING n').bind(service,event,slot,ts).first()
+ if(row.n===1)await db.prepare('DELETE FROM ledger_audit WHERE slot<?').bind(slot-10080).run()
+ if(row.n===5&&event==='deny'&&e.TELEGRAM_BOT_TOKEN&&e.TELEGRAM_CHAT_ID){
+ let sent=false
+ try{
+ const r=await fetch('https://api.telegram.org/bot'+e.TELEGRAM_BOT_TOKEN+'/sendMessage',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:e.TELEGRAM_CHAT_ID,text:'매매일지 보안 알림 · '+(service==='viewer'?'조회':'수집')+' 서버 인증 거부가 같은 분에 5회 발생했습니다.'}),signal:AbortSignal.timeout(4000)})
+ sent=r.ok&&(await r.json()).ok===true
+ }catch{}
+ await audit(e,service,sent?'sent':'failed')
+ }
+ return row.n
+}
+function record(e,ctx,service,event){
+ const task=audit(e,service,event).catch(()=>console.warn('Security event unavailable'))
+ if(ctx?.waitUntil)ctx.waitUntil(task)
+ else return task
+}
 const enc=new TextEncoder()
 class Safe extends Error{}
 async function init(db){
@@ -27,11 +59,28 @@ async function permitted(req,e){
  let diff=0;for(let i=0;i<32;i++)diff|=a[i]^b[i]
  return !diff&&req.headers.get('x-source')===e.SOURCE
 }
-export default {async fetch(req,e){
+export default {async fetch(req,e,ctx){
  try{
- if(req.method!=='POST'||new URL(req.url).pathname!=='/v1'||!await permitted(req,e))return json({},403)
+ if(req.method!=='POST'||new URL(req.url).pathname!=='/v1')return json({},403)
+ if(!await permitted(req,e)){
+ if(await limited(req,e,'ingest'))return json({},429)
+ await record(e,ctx,'ingest','deny');return json({},403)}
+ if(await audit(e,'ingest','request')>60){await record(e,ctx,'ingest','limit');return json({},429)}
  if(Number(req.headers.get('content-length'))>1000000)return json({},413)
- const body=await req.json(),db=e.DB,scope=await scopeOf(e),now=Date.now()
+ const reader=req.body?.getReader()
+ if(!reader)return json({},400)
+ const decoder=new TextDecoder()
+ let total=0,raw=''
+ for(;;){
+ const {value,done}=await reader.read()
+ if(done)break
+ total+=value.byteLength
+ if(total>1000000){await reader.cancel();return json({},413)}
+ raw+=decoder.decode(value,{stream:true})
+ }
+ let body
+ try{body=JSON.parse(raw+decoder.decode())}catch{return json({},400)}
+ const db=e.DB,scope=await scopeOf(e),now=Date.now()
  if(body.scope!==scope)return json({},409)
  await init(db)
 
@@ -64,6 +113,7 @@ export default {async fetch(req,e){
  return json({ok:true})
  }
  if(body.op==='begin'){
+ await record(e,ctx,'ingest','begin')
 
  await db.prepare('INSERT OR IGNORE INTO ledger_state(scope) VALUES(?)').bind(scope).run()
  const lock=now+240000
@@ -104,4 +154,5 @@ export default {async fetch(req,e){
  return json({ok:true,window:failed?null:await windowFor(end)})
  }catch{return json({},500)}
 }}
+
 
