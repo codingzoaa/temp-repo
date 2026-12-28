@@ -187,12 +187,16 @@ db.exec('UPDATE ledger_retry SET due=0; UPDATE ledger_state SET last=0,lockUntil
 let sent=0
 global.fetch=async(url,o)=>{
  if(url.includes('cloudflareaccess.com'))return orig(url,o)
+ if(url.endsWith('/runs/987654'))return Response.json({status:'queued',conclusion:null})
+ assert.equal(o.headers['X-GitHub-Api-Version'],'2026-03-10')
  assert.equal(url,'https://api.github.com/repos/codingzoaa/temp-repo/actions/workflows/bitget-uta.yml/dispatches')
  assert.deepEqual(JSON.parse(o.body),{ref:'main'})
  assert.equal(o.headers.Authorization,'Bearer mock-token')
- sent++;return new Response(null,{status:204})
+ sent++;return Response.json({workflow_run_id:987654})
 }
-assert.equal((await request()).status,'sent')
+assert.equal((await request()).run,'987654')
+assert.equal((await (await ask('/sync-status',jwt)).json()).status,'queued')
+assert.equal((await ask('/sync-status','')).status,403)
 assert.equal((await request()).status,'pending')
 assert.equal(sent,1)
 db.prepare('UPDATE ledger_state SET last=?').run(Date.now())
