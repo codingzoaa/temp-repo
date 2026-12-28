@@ -179,7 +179,29 @@ assert.equal((await post(e.INGEST_TOKEN)).status,429)
 global.fetch=orig
 Date.now=realNow
 
+const request=async()=> (await ask('/sync',jwt,'POST')).json()
+assert.equal((await request()).status,'setup')
+assert.equal((await ask('/sync','','POST')).status,403)
+e.GH_DISPATCH_TOKEN='mock-token'
+db.exec('UPDATE ledger_retry SET due=0; UPDATE ledger_state SET last=0,lockUntil=0')
+let sent=0
+global.fetch=async(url,o)=>{
+ if(url.includes('cloudflareaccess.com'))return orig(url,o)
+ assert.equal(url,'https://api.github.com/repos/codingzoaa/temp-repo/actions/workflows/bitget-uta.yml/dispatches')
+ assert.deepEqual(JSON.parse(o.body),{ref:'main'})
+ assert.equal(o.headers.Authorization,'Bearer mock-token')
+ sent++;return new Response(null,{status:204})
+}
+assert.equal((await request()).status,'sent')
+assert.equal((await request()).status,'pending')
+assert.equal(sent,1)
+db.prepare('UPDATE ledger_state SET last=?').run(Date.now())
+assert.equal((await request()).status,'wait')
+db.prepare('UPDATE ledger_state SET lockUntil=?').run(Date.now()+10000)
+assert.equal((await request()).status,'busy')
+global.fetch=orig
 console.log('PASS')
+
 
 
 
